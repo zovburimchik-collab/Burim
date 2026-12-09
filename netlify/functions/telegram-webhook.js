@@ -138,9 +138,10 @@ exports.handler = async (event) => {
         if (req.userId) {
           let userMsg = '';
           if (req.type === 'gift') {
+            const bgSuffix = req.isBlackBg ? ' (Чёрный фон)' : '';
             userMsg = isApprove
-              ? `🎁 Подарок «${req.giftName}» отправлен на ${req.recipientUsername}!`
-              : `❌ Заявка на вывод подарка «${req.giftName}» отклонена. Стоимость (${Number(req.giftPrice || 0).toFixed(2)} TON) возвращена на баланс.`;
+              ? `🎁 Подарок «${req.giftName}${bgSuffix}» отправлен на ${req.recipientUsername}!`
+              : `❌ Заявка на вывод подарка «${req.giftName}${bgSuffix}» отклонена. Стоимость (${Number(req.giftPrice || 0).toFixed(2)} TON) возвращена на баланс.`;
           } else {
             userMsg = isApprove
               ? `✅ Вывод ${Number(req.amountTon).toFixed(2)} TON на кошелёк ${req.address} выполнен!`
@@ -175,19 +176,6 @@ exports.handler = async (event) => {
     }
   }
 
-  // 4. Команда /start — кнопка открытия мини-приложения
-  if (update.message && update.message.text === '/start') {
-    const webAppUrl = process.env.URL || 'burim-dtp4.netlify.app';
-    await tgCall(botToken, 'sendMessage', {
-      chat_id: update.message.chat.id,
-      text: '🌴 Добро пожаловать в burimchik case • Vice Edition!',
-      reply_markup: {
-        inline_keyboard: [[
-          { text: '🎮 Открыть приложение', web_app: { url: webAppUrl } }
-        ]]
-      }
-    });
-  }
-
+  // 4. На /start бот не отправляет лишних сообщений (приложение открывается через кнопку меню)
   return { statusCode: 200, body: 'OK' };
 };
