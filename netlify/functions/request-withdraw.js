@@ -61,6 +61,7 @@ exports.handler = async (event) => {
   if (type === 'gift') {
     const giftName = typeof body.giftName === 'string' ? body.giftName.trim() : '';
     const giftPrice = Math.round((Number(body.giftPrice) || 0) * 100) / 100;
+    const isBlackBg = !!body.isBlackBg;
     let recipient = typeof body.recipientUsername === 'string' ? body.recipientUsername.trim() : '';
     if (!giftName || !recipient || recipient.length < 2) {
       return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ ok: false, error: 'Укажите подарок и @username получателя' }) };
@@ -68,14 +69,16 @@ exports.handler = async (event) => {
     if (!recipient.startsWith('@')) recipient = '@' + recipient;
     const cleanUser = recipient.replace(/^@+/, '').replace(/[^a-zA-Z0-9_]/g, '');
 
-    reqRecord = { ...reqRecord, giftName, giftPrice, recipientUsername: recipient };
-    msgText = [
+    reqRecord = { ...reqRecord, giftName, giftPrice, isBlackBg, recipientUsername: recipient };
+    const msgLines = [
       `🎁 <b>Новая заявка на вывод подарка</b>`,
       `🆔 Заявка: <code>${reqId}</code>`,
       `👤 Игрок: <b>${playerLabel.replace(/[<>&]/g, '')}</b>${userId ? ` (ID: <code>${userId}</code>)` : ''}`,
-      `🎁 Подарок: <b>${giftName.replace(/[<>&]/g, '')}</b> (${giftPrice.toFixed(2)} TON)`,
-      `📩 Получатель: ${recipient.replace(/[<>&]/g, '')}`
-    ].join('\n');
+      `🎁 Подарок: <b>${giftName.replace(/[<>&]/g, '')}</b> (${giftPrice.toFixed(2)} TON)`
+    ];
+    if (isBlackBg) msgLines.push(`🖤 Фон: <b>Чёрный фон</b>`);
+    msgLines.push(`📩 Получатель: ${recipient.replace(/[<>&]/g, '')}`);
+    msgText = msgLines.join('\n');
 
     if (cleanUser) {
       inlineKeyboard.push([{ text: `💬 Открыть ${recipient}`, url: `https://t.me/${cleanUser}` }]);
