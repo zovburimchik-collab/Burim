@@ -177,7 +177,7 @@ exports.handler = async (event) => {
 
   // 4. Команда /start — кнопка открытия мини-приложения
   if (update.message && update.message.text === '/start') {
-    const webAppUrl = process.env.URL || 'https://polite-unicorn-ca513e.netlify.app';
+    const webAppUrl = process.env.URL || 'burim-dtp4.netlify.app';
     await tgCall(botToken, 'sendMessage', {
       chat_id: update.message.chat.id,
       text: '🌴 Добро пожаловать в burimchik case • Vice Edition!',
