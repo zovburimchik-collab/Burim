@@ -112,7 +112,16 @@ exports.handler = async (event) => {
       let req = null;
       try { req = raw ? JSON.parse(raw) : null; } catch {}
 
-      if (req && req.status !== 'pending') {
+      if (!req) {
+        await tgCall(botToken, 'answerCallbackQuery', {
+          callback_query_id: cq.id,
+          text: 'Заявка не найдена в Upstash Redis. Проверьте UPSTASH_REDIS_REST_URL и TOKEN в Netlify.',
+          show_alert: true
+        });
+        return { statusCode: 200, body: 'OK' };
+      }
+
+      if (req.status !== 'pending') {
         await tgCall(botToken, 'answerCallbackQuery', {
           callback_query_id: cq.id,
           text: 'Эта заявка уже обработана'
@@ -120,6 +129,7 @@ exports.handler = async (event) => {
         return { statusCode: 200, body: 'OK' };
       }
 
+      let refundQueued = false;
       if (req) {
         req.status = isApprove ? 'approved' : 'rejected';
         await upstashSet(redisKey, JSON.stringify(req));
@@ -151,7 +161,7 @@ exports.handler = async (event) => {
                 amountTon: Number(req.amountTon || 0)
               });
             }
-            await upstashSet(refKey, JSON.stringify(refunds));
+            refundQueued = await upstashSet(refKey, JSON.stringify(refunds));
           } catch (_) {}
         }
 
@@ -176,7 +186,9 @@ exports.handler = async (event) => {
 
       const statusLine = isApprove
         ? '\n\n✅ <b>Выполнено администратором</b>'
-        : '\n\n❌ <b>Отклонено (возвращено игроку)</b>';
+        : (refundQueued
+          ? '\n\n❌ <b>Отклонено (возвращено игроку)</b>'
+          : '\n\n❌ <b>Отклонено (⚠️ не удалось записать возврат в Upstash)</b>');
       const origText = (cq.message && cq.message.text) ? cq.message.text : `Заявка ${reqId}`;
       if (cq.message) {
         await tgCall(botToken, 'editMessageText', {
