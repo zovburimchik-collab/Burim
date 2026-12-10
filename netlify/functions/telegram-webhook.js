@@ -196,18 +196,19 @@ exports.handler = async (event) => {
     }
   }
 
-  // 4. На /start бот не отправляет лишних сообщений
- if (update.message && update.message.text && update.message.text.startsWith('/start')) {
+  // 4. Приветствие на /start с кнопкой запуска актуальной версии Mini App
+  if (update.message && typeof update.message.text === 'string' && update.message.text.startsWith('/start')) {
     await tgCall(botToken, 'sendMessage', {
       chat_id: update.message.chat.id,
       text: '🎰 Добро пожаловать в <b>burimchik case</b>!',
       parse_mode: 'HTML',
       reply_markup: {
         inline_keyboard: [[
-          { text: '🚀 Открыть игру', web_app: { url: 'https://burim-dtp4.netlify.app/?v=2' } }
+          { text: '🚀 Открыть приложение', web_app: { url: 'https://burim-dtp4.netlify.app/?v=5' } }
         ]]
       }
     });
   }
+
   return { statusCode: 200, body: 'OK' };
 };
