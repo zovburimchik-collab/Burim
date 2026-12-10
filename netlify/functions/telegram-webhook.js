@@ -204,7 +204,7 @@ exports.handler = async (event) => {
       parse_mode: 'HTML',
       reply_markup: {
         inline_keyboard: [[
-        { text: '🚀 Открыть приложение', { text: '🚀 Открыть приложение', web_app: { url: 'https://burim-dd72.netlify.app/' } } 
+          { text: '🚀 Открыть приложение', web_app: { url: 'https://burim-dd72.netlify.app/?v=7' } }
         ]]
       }
     });
