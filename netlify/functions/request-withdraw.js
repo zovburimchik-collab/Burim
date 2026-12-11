@@ -1,6 +1,11 @@
 // Netlify Function: netlify/functions/request-withdraw.js
-// POST: принимает заявки на вывод TON и NFT-подарков, сохраняет в Upstash Redis и отправляет админу в Telegram.
-// GET ?playerKey=...: возвращает и очищает очередь отклонённых выводов (возврат TON или подарка в приложение).
+// POST: заявки на вывод TON/подарков + управление списком админов (только владелец).
+// GET ?playerKey=...: очередь отклонённых выводов.
+// GET ?action=admins: список назначенных админов (@username).
+
+const crypto = require('crypto');
+
+const OWNER_USERNAME = 'a1ex_bbs';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -8,6 +13,27 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Content-Type': 'application/json'
 };
+
+function verifyTelegramInitData(initData, botToken) {
+  if (!initData || !botToken) return null;
+  try {
+    const params = new URLSearchParams(initData);
+    const hash = params.get('hash');
+    if (!hash) return null;
+    params.delete('hash');
+    const dataCheckString = Array.from(params.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}=${v}`)
+      .join('\n');
+    const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+    const expectedHash = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+    if (expectedHash !== hash) return null;
+    const userRaw = params.get('user');
+    return userRaw ? JSON.parse(userRaw) : {};
+  } catch {
+    return null;
+  }
+}
 
 async function upstashGet(key) {
   const url = process.env.UPSTASH_REDIS_REST_URL;
@@ -35,14 +61,32 @@ async function upstashSet(key, val) {
   return res.ok;
 }
 
+async function getAssignedAdmins() {
+  try {
+    const raw = await upstashGet('burimchik_admins');
+    const list = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(list)) return [];
+    return Array.from(new Set(
+      list.map(u => String(u || '').trim().replace(/^@+/, '').toLowerCase()).filter(Boolean)
+    ));
+  } catch {
+    return [];
+  }
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 204, headers: CORS_HEADERS, body: '' };
   }
 
-  // GET: проверка возвратов (отклонённые выводы TON или подарков)
+  // GET: список админов или очередь возвратов
   if (event.httpMethod === 'GET') {
     const qs = event.queryStringParameters || {};
+    if (qs.action === 'admins') {
+      const admins = await getAssignedAdmins();
+      return { statusCode: 200, headers: CORS_HEADERS, body: JSON.stringify({ ok: true, admins }) };
+    }
+
     const playerKey = typeof qs.playerKey === 'string' ? qs.playerKey.trim() : '';
     if (!playerKey) {
       return { statusCode: 200, headers: CORS_HEADERS, body: JSON.stringify({ ok: true, refunds: [] }) };
@@ -81,6 +125,50 @@ exports.handler = async (event) => {
     body = JSON.parse(event.body || '{}');
   } catch {
     return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ ok: false, error: 'Invalid JSON' }) };
+  }
+
+  // Управление списком админов (только владелец @a1ex_bbs / ADMIN_TELEGRAM_ID)
+  if (body.action === 'add_admin' || body.action === 'remove_admin') {
+    let authorized = false;
+    if (body.initData) {
+      const tgUser = verifyTelegramInitData(body.initData, botToken);
+      if (tgUser) {
+        const uname = String(tgUser.username || '').trim().replace(/^@+/, '').toLowerCase();
+        if (uname === OWNER_USERNAME || (tgUser.id && String(tgUser.id) === String(adminId))) {
+          authorized = true;
+        }
+      }
+    } else if (
+      body.userId && String(body.userId) === String(adminId) &&
+      String(body.ownerUsername || '').trim().replace(/^@+/, '').toLowerCase() === OWNER_USERNAME
+    ) {
+      authorized = true;
+    }
+
+    if (!authorized) {
+      return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ ok: false, error: 'Доступно только владельцу' }) };
+    }
+
+    if (!process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) {
+      return { statusCode: 500, headers: CORS_HEADERS, body: JSON.stringify({ ok: false, error: 'Не подключён Upstash Redis в Netlify' }) };
+    }
+
+    const target = String(body.targetUsername || '').trim().replace(/^@+/, '').toLowerCase();
+    if (!/^[a-z0-9_]{3,32}$/.test(target)) {
+      return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ ok: false, error: 'Некорректный @username' }) };
+    }
+
+    let admins = await getAssignedAdmins();
+    if (body.action === 'add_admin') {
+      if (target !== OWNER_USERNAME && !admins.includes(target)) {
+        admins.push(target);
+      }
+    } else {
+      admins = admins.filter(u => u !== target);
+    }
+
+    await upstashSet('burimchik_admins', JSON.stringify(admins));
+    return { statusCode: 200, headers: CORS_HEADERS, body: JSON.stringify({ ok: true, admins }) };
   }
 
   const type = body.type === 'gift' ? 'gift' : 'ton';
@@ -144,6 +232,7 @@ exports.handler = async (event) => {
     ].join('\n');
 
     inlineKeyboard = [
+      [{ text: '📋 Скопировать адрес', copy_text: { text: address } }],
       [{ text: '👛 Открыть Walt (@wallet)', url: 'https://t.me/wallet' }],
       [
         { text: '✅ Выплачено', callback_data: `wd_ok:${reqId}` },
