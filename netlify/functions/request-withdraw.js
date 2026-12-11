@@ -35,36 +35,51 @@ function verifyTelegramInitData(initData, botToken) {
   }
 }
 
+function parseRedisJson(raw, fallback) {
+  if (raw == null) return fallback;
+  let v = raw;
+  for (let i = 0; i < 2; i++) {
+    if (typeof v === 'string') {
+      try { v = JSON.parse(v); } catch { break; }
+    }
+  }
+  return v != null ? v : fallback;
+}
+
 async function upstashGet(key) {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const url = (process.env.UPSTASH_REDIS_REST_URL || '').replace(/\/+$/, '');
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
   if (!url || !token) return null;
   const res = await fetch(`${url}/get/${encodeURIComponent(key)}`, {
     headers: { Authorization: `Bearer ${token}` }
   });
+  if (!res.ok) return null;
   const data = await res.json();
   return data ? data.result : null;
 }
 
 async function upstashSet(key, val) {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const url = (process.env.UPSTASH_REDIS_REST_URL || '').replace(/\/+$/, '');
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
   if (!url || !token) return false;
-  const res = await fetch(`${url}/set/${encodeURIComponent(key)}`, {
+  const strVal = typeof val === 'string' ? val : JSON.stringify(val);
+  const res = await fetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify(typeof val === 'string' ? val : JSON.stringify(val))
+    body: JSON.stringify(['SET', key, strVal])
   });
-  return res.ok;
+  if (!res.ok) return false;
+  const data = await res.json().catch(() => null);
+  return !!(data && !data.error);
 }
 
 async function getAssignedAdmins() {
   try {
     const raw = await upstashGet('burimchik_admins');
-    const list = raw ? JSON.parse(raw) : [];
+    const list = parseRedisJson(raw, []);
     if (!Array.isArray(list)) return [];
     return Array.from(new Set(
       list.map(u => String(u || '').trim().replace(/^@+/, '').toLowerCase()).filter(Boolean)
@@ -95,7 +110,7 @@ exports.handler = async (event) => {
       const refKey = `burimchik_refunds:${playerKey}`;
       const raw = await upstashGet(refKey);
       let refunds = [];
-      try { refunds = raw ? JSON.parse(raw) : []; } catch {}
+      refunds = parseRedisJson(raw, []);
       if (!Array.isArray(refunds)) refunds = [];
       if (refunds.length > 0) {
         await upstashSet(refKey, JSON.stringify([]));
@@ -167,7 +182,10 @@ exports.handler = async (event) => {
       admins = admins.filter(u => u !== target);
     }
 
-    await upstashSet('burimchik_admins', JSON.stringify(admins));
+    const saved = await upstashSet('burimchik_admins', JSON.stringify(admins));
+    if (!saved) {
+      return { statusCode: 502, headers: CORS_HEADERS, body: JSON.stringify({ ok: false, error: 'Ошибка записи в Upstash Redis' }) };
+    }
     return { statusCode: 200, headers: CORS_HEADERS, body: JSON.stringify({ ok: true, admins }) };
   }
 
