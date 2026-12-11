@@ -10,30 +10,45 @@ async function tgCall(botToken, method, payload) {
   return res.json();
 }
 
+function parseRedisJson(raw, fallback) {
+  if (raw == null) return fallback;
+  let v = raw;
+  for (let i = 0; i < 2; i++) {
+    if (typeof v === 'string') {
+      try { v = JSON.parse(v); } catch { break; }
+    }
+  }
+  return v != null ? v : fallback;
+}
+
 async function upstashGet(key) {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const url = (process.env.UPSTASH_REDIS_REST_URL || '').replace(/\/+$/, '');
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
   if (!url || !token) return null;
   const res = await fetch(`${url}/get/${encodeURIComponent(key)}`, {
     headers: { Authorization: `Bearer ${token}` }
   });
+  if (!res.ok) return null;
   const data = await res.json();
   return data ? data.result : null;
 }
 
 async function upstashSet(key, val) {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const url = (process.env.UPSTASH_REDIS_REST_URL || '').replace(/\/+$/, '');
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
   if (!url || !token) return false;
-  const res = await fetch(`${url}/set/${encodeURIComponent(key)}`, {
+  const strVal = typeof val === 'string' ? val : JSON.stringify(val);
+  const res = await fetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify(typeof val === 'string' ? val : JSON.stringify(val))
+    body: JSON.stringify(['SET', key, strVal])
   });
-  return res.ok;
+  if (!res.ok) return false;
+  const data = await res.json().catch(() => null);
+  return !!(data && !data.error);
 }
 
 exports.handler = async (event) => {
@@ -110,7 +125,7 @@ exports.handler = async (event) => {
       const redisKey = `burimchik_withdraw:${reqId}`;
       const raw = await upstashGet(redisKey);
       let req = null;
-      try { req = raw ? JSON.parse(raw) : null; } catch {}
+      req = parseRedisJson(raw, null);
 
       if (!req) {
         await tgCall(botToken, 'answerCallbackQuery', {
@@ -139,7 +154,7 @@ exports.handler = async (event) => {
             const refKey = `burimchik_refunds:${req.playerKey}`;
             const refRaw = await upstashGet(refKey);
             let refunds = [];
-            try { refunds = refRaw ? JSON.parse(refRaw) : []; } catch {}
+            refunds = parseRedisJson(refRaw, []);
             if (!Array.isArray(refunds)) refunds = [];
             if (req.type === 'gift') {
               refunds.push({
