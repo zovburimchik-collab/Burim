@@ -94,9 +94,39 @@ exports.handler = async (event) => {
     return { statusCode: 204, headers: CORS_HEADERS, body: '' };
   }
 
-  // GET: список админов или очередь возвратов
+  // GET: диагностика, список админов или очередь возвратов
   if (event.httpMethod === 'GET') {
     const qs = event.queryStringParameters || {};
+    if (qs.action === 'diag') {
+      const uUrl = (process.env.UPSTASH_REDIS_REST_URL || '').replace(/\/+$/, '');
+      const uTok = process.env.UPSTASH_REDIS_REST_TOKEN || '';
+      let upstashPing = 'not_configured';
+      if (uUrl && uTok) {
+        try {
+          const pr = await fetch(`${uUrl}/ping`, { headers: { Authorization: `Bearer ${uTok}` } });
+          const pd = await pr.json().catch(() => null);
+          upstashPing = pr.ok ? (pd && pd.result ? String(pd.result) : 'OK') : `HTTP_${pr.status}`;
+        } catch (e) {
+          upstashPing = e.message || 'fetch_error';
+        }
+      }
+      const admins = await getAssignedAdmins();
+      return {
+        statusCode: 200,
+        headers: CORS_HEADERS,
+        body: JSON.stringify({
+          ok: true,
+          version: 'v2_upstash_fixed',
+          hasBotToken: !!process.env.BOT_TOKEN,
+          hasAdminId: !!process.env.ADMIN_TELEGRAM_ID,
+          hasUpstashUrl: !!uUrl,
+          hasUpstashToken: !!uTok,
+          upstashPing,
+          admins
+        })
+      };
+    }
+
     if (qs.action === 'admins') {
       const admins = await getAssignedAdmins();
       return { statusCode: 200, headers: CORS_HEADERS, body: JSON.stringify({ ok: true, admins }) };
